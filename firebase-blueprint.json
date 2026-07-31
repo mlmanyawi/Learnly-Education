@@ -1,0 +1,24 @@
+{
+  "entities": {
+    "users": {
+      "title": "Users",
+      "description": "User profile, XP, streak, completed lessons, and study progress",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "xp": { "type": "number" },
+        "streak": { "type": "number" },
+        "level": { "type": "number" },
+        "completedLessons": { "type": "array", "items": { "type": "string" } },
+        "bookmarks": { "type": "array", "items": { "type": "string" } },
+        "accent": { "type": "string" },
+        "fontId": { "type": "string" },
+        "themeMode": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["uid"]
+    }
+  }
+}

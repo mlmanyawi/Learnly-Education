@@ -1,0 +1,15 @@
+# Dependencies
+node_modules
+.pnpm-store
+
+# Environment variables
+.env
+.env.local
+
+# Build output
+dist
+build
+
+# System files
+.DS_Store
+Thumbs.db

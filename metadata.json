@@ -1,0 +1,8 @@
+{
+  "name": "LearnlyAI",
+  "description": "Interactive O-Level STEM Learning Platform with Lessons, Quizzes, and AI Tutor",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
