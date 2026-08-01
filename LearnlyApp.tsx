@@ -18,6 +18,7 @@ import {
   Vibrate, ShieldCheck, Medal, Send, Type as TypeIcon,
   RefreshCw, Info, Trash2, Share2, MessageCircle, Bot, Volume2, BookMarked,
   ImagePlus, Paperclip, AlertTriangle, Wifi, WifiOff, Sparkles, Cpu,
+  Timer, Pause, RotateCcw, History, Plus, Bookmark, BookmarkCheck,
   type LucideIcon,
 } from "lucide-react";
 
@@ -29,6 +30,7 @@ import { auth, signInAnonymously, onAuthStateChanged, fetchUserDataFromCloud, sy
 import { useNetworkStatus, loadLocalState, saveLocalState, syncLocalStateToCloud, type LocalUserState } from "./src/lib/storage";
 import { sendTutorQuery, type AgenticAiResponse } from "./src/lib/ai-tutor";
 import { sounds } from "./src/lib/sound";
+import { tts } from "./src/lib/tts";
 
 /* ================================================================== */
 /*  THEME — "Ink & Ember"                                             */
@@ -303,7 +305,7 @@ const GlobalStyle = ({ fonts, uniformFont }: { fonts: FontPair; uniformFont: boo
       font-family: ${fonts.body};
       -webkit-font-smoothing: antialiased;
     }
-    .app-root h1, .app-root h2, .app-root h3, .app-root .display {
+    .app-root h1, .app-root h2, .app-root h3, .app-root .display, .app-root .chat-serif, .app-root .chat-serif input, .app-root .chat-serif textarea, .app-root .chat-serif p, .app-root .chat-serif span, .app-root .chat-serif button, .app-root .chat-serif code {
       font-family: ${uniformFont ? fonts.body : fonts.display};
       font-optical-sizing: auto;
     }
@@ -1665,6 +1667,13 @@ interface StoredSettings {
   haptics: boolean;
 }
 
+export interface ChatSessionThread {
+  id: string;
+  title: string;
+  date: string;
+  messages: ChatMessage[];
+}
+
 /** The full persisted shape. Kept flat and JSON-serializable on
  * purpose — every field here is safe to mirror to a remote document
  * as-is, whenever cloud sync is added. */
@@ -1677,6 +1686,9 @@ interface StoredData {
   quizAttempts: QuizAttempt[];
   lessonProgress: Record<string, number>;
   resources: StoredResource[];
+  bookmarks: string[];
+  chatSessions: ChatSessionThread[];
+  dailyGoalXp: number;
   /** Stable per-install id used to place "You" correctly inside the
    * simulated global leaderboard, and as a future remote-record id. */
   learnerId: string;
@@ -1692,6 +1704,9 @@ function defaultStoredData(): StoredData {
     quizAttempts: [],
     lessonProgress: {},
     resources: [],
+    bookmarks: [],
+    chatSessions: [],
+    dailyGoalXp: 50,
     learnerId: `local-${Math.random().toString(36).slice(2, 10)}`,
   };
 }
@@ -2302,11 +2317,18 @@ function LearnScreen({
   const [filter, setFilter] = useState<LearnFilter>("all");
   const [scrolled, setScrolled] = useState(false);
   const [dictionaryMode, setDictionaryMode] = useState<"word" | "search" | null>(null);
+  const [focusModalOpen, setFocusModalOpen] = useState(false);
+  const { bookmarks } = useBookmarks();
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const overall = useMemo(() => SUBJECTS.reduce((a, s) => a + s.progress, 0) / SUBJECTS.length, []);
   const todayWord = useMemo(() => wordOfDay(), []);
   const last7 = useMemo(() => xp.history.slice(-7), [xp.history]);
   const goalPct = Math.min(1, xp.todayXp / xp.dailyGoal);
+
+  const bookmarkedLessonsList = useMemo(() => {
+    return ALL_LESSONS_FLAT.filter((item) => bookmarks.includes(item.lesson.title));
+  }, [bookmarks]);
 
   const filtered = useMemo(() => {
     if (filter === "all") return SUBJECTS;
@@ -2324,6 +2346,8 @@ function LearnScreen({
   return (
     <div style={{ height: "100%", display: "flex", flexDirection: "column", position: "relative" }}>
       <HomeHeader c={c} scrolled={scrolled} userName={userName} onOpenProfile={onOpenProfile} onOpenNotifications={onOpenNotifications} hasNotification level={xp.level} />
+
+      <FocusStudyModal isOpen={focusModalOpen} onClose={() => setFocusModalOpen(false)} c={c} />
 
       <div ref={scrollRef} onScroll={handleScroll} className="app-scroll" style={{ flex: 1, overflowY: "auto", padding: `10px 18px ${NAV_CLEARANCE}px`, animation: "fadeIn .4s ease" }}>
         {/* Streak + daily goal + XP sparkline strip */}
@@ -2353,8 +2377,57 @@ function LearnScreen({
           </div>
         </div>
 
+        {/* Timed Study Session (Focus Mode) Card */}
+        <div
+          onClick={() => setFocusModalOpen(true)}
+          className="btn-press hover-lift"
+          style={{
+            cursor: "pointer", display: "flex", alignItems: "center", gap: 14, background: c.card,
+            border: `1.5px solid ${c.ember}44`, borderRadius: 22, padding: 14, marginBottom: 16,
+          }}
+        >
+          <div style={{ width: 44, height: 44, borderRadius: 16, background: `${c.ember}22`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <Timer size={20} color={c.ember} />
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: 14, color: c.text }}>Timed Study Mode</div>
+            <div style={{ fontSize: 11.5, color: c.textFaint, fontWeight: 500 }}>Focus Pomodoro session &bull; Earn +50 XP</div>
+          </div>
+          <span style={{ fontSize: 11, fontWeight: 700, color: c.ember, background: `${c.ember}1E`, padding: "4px 10px", borderRadius: 99 }}>Start Focus</span>
+        </div>
+
         {/* HERO: Word of the Day widget */}
         <WordOfDayWidget c={c} entry={todayWord} onOpenDictionary={() => setDictionaryMode("word")} onSearchDictionary={() => setDictionaryMode("search")} />
+
+        {/* Bookmarked Lessons Section */}
+        {bookmarkedLessonsList.length > 0 && (
+          <div style={{ marginBottom: 20 }}>
+            <SectionTitle c={c}>Bookmarked Lessons</SectionTitle>
+            <div className="app-scroll" style={{ display: "flex", gap: 10, overflowX: "auto", paddingBottom: 4 }}>
+              {bookmarkedLessonsList.map(({ subject, lesson }) => (
+                <button
+                  key={lesson.title}
+                  onClick={() => {
+                    const subjObj = SUBJECTS.find((s) => s.id === subject);
+                    if (subjObj) onOpenSubject(subjObj);
+                  }}
+                  className="btn-press hover-lift"
+                  style={{
+                    flexShrink: 0, width: 210, padding: 14, borderRadius: 20, background: c.card,
+                    border: `1.5px solid ${c.border}`, textAlign: "left", cursor: "pointer"
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                    <span style={{ fontSize: 10, fontWeight: 700, color: subjectColor(subject, c), textTransform: "uppercase" }}>{subject}</span>
+                    <BookmarkCheck size={16} color={c.gold} fill={c.gold} />
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: 13, color: c.text, marginBottom: 4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{lesson.title}</div>
+                  <div style={{ fontSize: 11, color: c.textFaint, fontWeight: 500 }}>{lesson.mins} mins</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Filter pills */}
         <div className="app-scroll" style={{ display: "flex", gap: 8, overflowX: "auto", marginBottom: 18, paddingBottom: 2 }}>
@@ -3520,6 +3593,7 @@ function LessonPlayer({ lesson, subject, onExit, onAwardXp }: { lesson: Lesson; 
           <div style={{ flex: 1 }}>
             <ProgressBar value={overallProgress} color={subjectHue} track={c.chip} height={6} />
           </div>
+          <TTSButton text={step.blocks.map(b => b.kind === "text" ? (b as any).text : "").join(". ")} c={c} />
           <IconBtn icon={Share2} c={c} onClick={() => setActionsOpen(true)} />
         </div>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
@@ -3597,6 +3671,150 @@ function LessonPlayer({ lesson, subject, onExit, onAwardXp }: { lesson: Lesson; 
       </div>
 
       {actionsOpen && <LessonActionsSheet lesson={lesson} onClose={() => setActionsOpen(false)} c={c} />}
+    </div>
+  );
+}
+
+function useBookmarks() {
+  const [store, updateStore] = useStore();
+  const bookmarks = store.bookmarks || [];
+  const toggleBookmark = (id: string) => {
+    sounds.playTap();
+    updateStore((prev) => {
+      const current = prev.bookmarks || [];
+      const exists = current.includes(id);
+      const next = exists ? current.filter((b) => b !== id) : [...current, id];
+      return { ...prev, bookmarks: next };
+    });
+  };
+  const isBookmarked = (id: string) => (store.bookmarks || []).includes(id);
+  return { bookmarks, toggleBookmark, isBookmarked };
+}
+
+function FocusStudyModal({ isOpen, onClose, c }: { isOpen: boolean; onClose: () => void; c: Palette }) {
+  const [xpState] = useXpState();
+  const [sessionMins, setSessionMins] = useState(25);
+  const [timeLeft, setTimeLeft] = useState(25 * 60);
+  const [isActive, setIsActive] = useState(false);
+  const [isCompleted, setIsCompleted] = useState(false);
+
+  useEffect(() => {
+    setTimeLeft(sessionMins * 60);
+    setIsActive(false);
+    setIsCompleted(false);
+  }, [sessionMins]);
+
+  useEffect(() => {
+    let timer: any = null;
+    if (isActive && timeLeft > 0) {
+      timer = setInterval(() => setTimeLeft((t) => t - 1), 1000);
+    } else if (isActive && timeLeft === 0) {
+      setIsActive(false);
+      setIsCompleted(true);
+      sounds.playStreak();
+      xpState.award(50);
+    }
+    return () => clearInterval(timer);
+  }, [isActive, timeLeft, xpState]);
+
+  if (!isOpen) return null;
+
+  const mins = Math.floor(timeLeft / 60);
+  const secs = timeLeft % 60;
+  const timeStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  const totalSecs = sessionMins * 60;
+  const progress = ((totalSecs - timeLeft) / totalSecs) * 100;
+
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 999, background: "rgba(0,0,0,0.65)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, animation: "scrimIn .2s ease" }}>
+      <div style={{ width: "100%", maxWidth: 380, background: c.card, border: `1.5px solid ${c.border}`, borderRadius: 28, padding: 24, boxShadow: c.shadow, textAlign: "center", position: "relative" }}>
+        <button
+          onClick={onClose}
+          className="btn-press"
+          style={{ position: "absolute", top: 16, right: 16, border: "none", background: c.chip, borderRadius: "50%", width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: c.textSoft }}
+        >
+          <X size={16} />
+        </button>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 12px", borderRadius: 99, background: `${c.ember}1E`, color: c.ember, fontSize: 11, fontWeight: 700, textTransform: "uppercase", marginBottom: 14 }}>
+          <Timer size={13} /> Focus Study Mode
+        </div>
+        <h3 className="display" style={{ margin: "0 0 4px", fontSize: 20, color: c.text, fontWeight: 700 }}>Timed Study Session</h3>
+        <p style={{ margin: "0 0 18px", fontSize: 12.5, color: c.textFaint, fontWeight: 500 }}>
+          Stay focused without distractions. Earn +50 XP on completion!
+        </p>
+
+        {/* Mins picker */}
+        <div style={{ display: "flex", gap: 8, justifyContent: "center", marginBottom: 20 }}>
+          {[15, 25, 45].map((m) => (
+            <button
+              key={m}
+              onClick={() => setSessionMins(m)}
+              disabled={isActive}
+              className="btn-press"
+              style={{
+                padding: "6px 14px", borderRadius: 99, border: `1.5px solid ${sessionMins === m ? c.ember : c.border}`,
+                background: sessionMins === m ? `${c.ember}22` : c.cardAlt, color: sessionMins === m ? c.ember : c.textSoft,
+                fontSize: 12, fontWeight: 700, cursor: isActive ? "default" : "pointer"
+              }}
+            >
+              {m} mins
+            </button>
+          ))}
+        </div>
+
+        {/* Circular Countdown Ring */}
+        <div style={{ position: "relative", width: 170, height: 170, margin: "0 auto 20px", display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <svg width="170" height="170" viewBox="0 0 170 170" style={{ transform: "rotate(-90deg)" }}>
+            <circle cx="85" cy="85" r="75" stroke={c.chip} strokeWidth="10" fill="none" />
+            <circle
+              cx="85"
+              cy="85"
+              r="75"
+              stroke={c.ember}
+              strokeWidth="10"
+              fill="none"
+              strokeDasharray={471}
+              strokeDashoffset={471 - (471 * progress) / 100}
+              strokeLinecap="round"
+              style={{ transition: "stroke-dashoffset .5s ease" }}
+            />
+          </svg>
+          <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+            <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 34, fontWeight: 800, color: c.text }}>{timeStr}</span>
+            <span style={{ fontSize: 10.5, fontWeight: 700, color: c.textFaint, textTransform: "uppercase" }}>{isActive ? "Focusing..." : isCompleted ? "Completed!" : "Ready"}</span>
+          </div>
+        </div>
+
+        {isCompleted ? (
+          <div style={{ animation: "popIn .3s ease" }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: c.mint, marginBottom: 12 }}>🎉 Session Complete! +50 XP Earned</div>
+            <button onClick={() => { setIsCompleted(false); setTimeLeft(sessionMins * 60); }} className="btn-press" style={{ width: "100%", padding: 13, borderRadius: 16, border: "none", background: c.ember, color: "#fff", fontWeight: 700, cursor: "pointer" }}>
+              Start Another Session
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: "flex", gap: 10 }}>
+            <button
+              onClick={() => setIsActive(!isActive)}
+              className="btn-press"
+              style={{
+                flex: 1, padding: 14, borderRadius: 16, border: "none", background: isActive ? c.gold : c.ember,
+                color: "#fff", fontWeight: 700, fontSize: 14, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, cursor: "pointer"
+              }}
+            >
+              {isActive ? <Pause size={18} /> : <Play size={18} fill="#fff" />}
+              {isActive ? "Pause" : "Start Focus"}
+            </button>
+            <button
+              onClick={() => { setIsActive(false); setTimeLeft(sessionMins * 60); }}
+              className="btn-press"
+              style={{ padding: "14px 18px", borderRadius: 16, border: `1px solid ${c.border}`, background: c.cardAlt, color: c.textSoft, fontWeight: 700, cursor: "pointer" }}
+            >
+              <RotateCcw size={16} />
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -3773,11 +3991,73 @@ function planTutorResponse(raw: string, attachmentInfo?: { imageCount: number; f
   };
 }
 
-/** Minimal inline markdown: **bold**, *italic*, and `code` — enough
- * for a tutor's replies to read like formatted chat rather than a
- * single flat run of text, without pulling in a markdown library. */
+/** Text-to-Speech Button component for chat messages and lesson steps */
+function TTSButton({ text, c, size = 12 }: { text: string; c: Palette; size?: number }) {
+  const [speaking, setSpeaking] = useState(false);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    const status = tts.isSpeakingText(text);
+    setSpeaking(status.speaking);
+    setPaused(status.paused);
+  }, [text]);
+
+  const toggle = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    tts.speak(text, (spk, psd) => {
+      setSpeaking(spk);
+      setPaused(psd);
+    });
+  };
+
+  return (
+    <button
+      onClick={toggle}
+      className="btn-press"
+      title={speaking ? (paused ? "Resume speech" : "Pause speech") : "Listen to audio"}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 4,
+        padding: "2px 7px",
+        borderRadius: 99,
+        background: speaking ? (paused ? `${c.gold}22` : `${c.ember}22`) : c.chip,
+        border: `1px solid ${speaking ? (paused ? c.gold : c.ember) : c.border}`,
+        color: speaking ? (paused ? c.gold : c.ember) : c.textFaint,
+        fontSize: 10,
+        fontWeight: 700,
+        cursor: "pointer",
+        lineHeight: 1,
+        flexShrink: 0,
+      }}
+    >
+      <Volume2 size={size} />
+      <span>{speaking ? (paused ? "Paused" : "Reading...") : "Listen"}</span>
+    </button>
+  );
+}
+
+/** Formats LaTeX expressions (like $\log_b(A)$ or \frac{A}{B}) into clean, readable text */
+function formatMath(expr: string): string {
+  return expr
+    .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, "($1 / $2)")
+    .replace(/\\log_?\{?([a-zA-Z0-9]+)\}?\(([^)]+)\)/g, "log_$1($2)")
+    .replace(/\\log/g, "log")
+    .replace(/\\left\(/g, "(")
+    .replace(/\\right\)/g, ")")
+    .replace(/\\cdot/g, "·")
+    .replace(/\\times/g, "×")
+    .replace(/\\sqrt\{([^}]+)\}/g, "√($1)")
+    .replace(/\^2/g, "²")
+    .replace(/\^3/g, "³")
+    .replace(/\^([a-zA-Z0-9]+)/g, "^$1");
+}
+
+/** Enhanced inline markdown: bold, italic, code, and math formula formatting */
 function InlineMarkdown({ text, c }: { text: string; c: Palette }) {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g).filter(Boolean);
+  // Replace inline LaTeX math ($...$) with formatted math string
+  const clean = text.replace(/\$([^$]+)\$/g, (_, math) => formatMath(math));
+  const parts = clean.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g).filter(Boolean);
   return (
     <>
       {parts.map((part, i) => {
@@ -3786,7 +4066,7 @@ function InlineMarkdown({ text, c }: { text: string; c: Palette }) {
         }
         if (part.startsWith("`") && part.endsWith("`")) {
           return (
-            <code key={i} style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.92em", background: c.chip, padding: "1px 6px", borderRadius: 6, color: c.ember }}>
+            <code key={i} style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.9em", background: c.chip, padding: "2px 6px", borderRadius: 6, color: c.ember, fontWeight: 600 }}>
               {part.slice(1, -1)}
             </code>
           );
@@ -3800,19 +4080,93 @@ function InlineMarkdown({ text, c }: { text: string; c: Palette }) {
   );
 }
 
-/** Renders a chat message's free text as paragraphs + bullet lines,
- * each run through InlineMarkdown — a small but real "markup for
- * details" layer distinct from a flat text blob. */
-function ChatText({ text, c }: { text: string; c: Palette }) {
-  const lines = text.split("\n").filter((l) => l.trim().length > 0);
+/** Formats Markdown tables (lines starting/ending with |) cleanly into styled HTML tables */
+function MarkdownTable({ lines, c }: { lines: string[]; c: Palette }) {
+  const rows = lines
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("|") && l.endsWith("|"))
+    .map((l) => l.slice(1, -1).split("|").map((cell) => cell.trim()));
+
+  if (rows.length === 0) return null;
+
+  const hasHeader = rows.length > 1 && rows[1].every((cell) => /^:?-+:?$/.test(cell));
+  const headers = hasHeader ? rows[0] : null;
+  const dataRows = hasHeader ? rows.slice(2) : rows;
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      {lines.map((line, i) => {
-        const isBullet = /^[-*]\s+/.test(line.trim());
+    <div style={{ overflowX: "auto", margin: "8px 0", border: `1px solid ${c.border}`, borderRadius: 14, background: c.card }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, textAlign: "left" }}>
+        {headers && (
+          <thead>
+            <tr style={{ background: c.cardAlt, borderBottom: `1.5px solid ${c.border}` }}>
+              {headers.map((h, i) => (
+                <th key={i} style={{ padding: "8px 12px", fontWeight: 700, color: c.text }}>
+                  <InlineMarkdown text={h} c={c} />
+                </th>
+              ))}
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {dataRows.map((row, ri) => (
+            <tr key={ri} style={{ borderBottom: ri < dataRows.length - 1 ? `1px solid ${c.border}` : "none" }}>
+              {row.map((cell, ci) => (
+                <td key={ci} style={{ padding: "8px 12px", color: c.textSoft }}>
+                  <InlineMarkdown text={cell} c={c} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Renders chat text as structured paragraphs, bullet points, numbered lists, and markdown tables */
+function ChatText({ text, c }: { text: string; c: Palette }) {
+  const rawLines = text.split("\n");
+  const blocks: Array<{ type: "paragraph" | "bullet" | "table"; content: string[] }> = [];
+
+  let currentTable: string[] = [];
+  for (const line of rawLines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("|") && trimmed.includes("|")) {
+      currentTable.push(trimmed);
+    } else {
+      if (currentTable.length > 0) {
+        blocks.push({ type: "table", content: currentTable });
+        currentTable = [];
+      }
+      if (trimmed.length > 0) {
+        const isBullet = /^[-*•]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed);
+        blocks.push({ type: isBullet ? "bullet" : "paragraph", content: [trimmed] });
+      }
+    }
+  }
+  if (currentTable.length > 0) {
+    blocks.push({ type: "table", content: currentTable });
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      {blocks.map((block, bi) => {
+        if (block.type === "table") {
+          return <MarkdownTable key={bi} lines={block.content} c={c} />;
+        }
+        const line = block.content[0];
+        const isBullet = /^[-*•]\s+/.test(line);
+        const isNum = /^\d+\.\s+/.test(line);
         return (
-          <p key={i} style={{ margin: 0, display: "flex", gap: isBullet ? 8 : 0 }}>
-            {isBullet && <span style={{ color: c.ember, flexShrink: 0 }}>&bull;</span>}
-            <span><InlineMarkdown text={isBullet ? line.trim().replace(/^[-*]\s+/, "") : line} c={c} /></span>
+          <p key={bi} style={{ margin: 0, display: "flex", gap: isBullet || isNum ? 8 : 0, lineHeight: 1.6 }}>
+            {isBullet && <span style={{ color: c.ember, flexShrink: 0, fontWeight: 700 }}>&bull;</span>}
+            {isNum && <span style={{ color: c.ember, flexShrink: 0, fontWeight: 700, fontSize: "0.95em" }}>{line.match(/^\d+\./)?.[0]}</span>}
+            <span>
+              <InlineMarkdown
+                text={isBullet ? line.replace(/^[-*•]\s+/, "") : isNum ? line.replace(/^\d+\.\s+/, "") : line}
+                c={c}
+              />
+            </span>
           </p>
         );
       })}
@@ -3915,8 +4269,12 @@ function ChatAttachmentThumb({ att, onRemove, c }: { att: ChatAttachment; onRemo
 }
 
 function ChatScreen({ onOpenSubject, onStartQuiz }: { onOpenSubject: (s: Subject) => void; onStartQuiz: (q: ActiveQuiz) => void }) {
-  const { c } = useTheme();
+  const { c, fonts, uniformFont } = useTheme();
   const isOnline = useNetworkStatus();
+  const [store, updateStore] = useStore();
+  const [activeThreadId, setActiveThreadId] = useState<string>(() => `thread-${Date.now()}`);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: "m1",
@@ -3936,6 +4294,61 @@ function ChatScreen({ onOpenSubject, onStartQuiz }: { onOpenSubject: (s: Subject
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages, typing]);
+
+  // Persist chat messages into store.chatSessions automatically
+  useEffect(() => {
+    if (messages.length <= 1 && messages[0]?.id === "reset") return;
+    const userMsg = messages.find((m) => m.from === "user")?.text || "Study Session";
+    const title = userMsg.length > 30 ? userMsg.slice(0, 30) + "..." : userMsg;
+    const dateStr = new Date().toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+    updateStore((prev) => {
+      const currentSessions = prev.chatSessions || [];
+      const idx = currentSessions.findIndex((t) => t.id === activeThreadId);
+      const updatedThread: ChatSessionThread = {
+        id: activeThreadId,
+        title,
+        date: dateStr,
+        messages,
+      };
+      let nextSessions: ChatSessionThread[];
+      if (idx >= 0) {
+        nextSessions = [...currentSessions];
+        nextSessions[idx] = updatedThread;
+      } else {
+        nextSessions = [updatedThread, ...currentSessions];
+      }
+      return { ...prev, chatSessions: nextSessions };
+    });
+  }, [messages, activeThreadId, updateStore]);
+
+  const loadThread = (thread: ChatSessionThread) => {
+    setActiveThreadId(thread.id);
+    setMessages(thread.messages);
+    setHistoryOpen(false);
+  };
+
+  const startNewThread = () => {
+    const newId = `thread-${Date.now()}`;
+    setActiveThreadId(newId);
+    setMessages([
+      {
+        id: `m-${Date.now()}`,
+        from: "bot",
+        text: "Fresh chat session started! What topic would you like to tackle today?",
+        isOfflineModel: !isOnline,
+      },
+    ]);
+    setPending([]);
+    setHistoryOpen(false);
+  };
+
+  const deleteThread = (threadId: string) => {
+    updateStore((prev) => ({
+      ...prev,
+      chatSessions: (prev.chatSessions || []).filter((t) => t.id !== threadId),
+    }));
+  };
 
   const addFiles = async (files: FileList | null, kind: "image" | "file") => {
     if (!files || files.length === 0) return;
@@ -3969,6 +4382,13 @@ function ChatScreen({ onOpenSubject, onStartQuiz }: { onOpenSubject: (s: Subject
         prompt: text,
         isOnline,
         chatHistory,
+        attachments: attachments.map((a) => ({
+          id: a.id,
+          kind: a.kind,
+          name: a.name,
+          dataUrl: a.dataUrl,
+          mimeType: a.mimeType,
+        })),
       });
 
       setMessages((m) => [
@@ -4015,32 +4435,103 @@ function ChatScreen({ onOpenSubject, onStartQuiz }: { onOpenSubject: (s: Subject
   };
 
   const canSend = input.trim().length > 0 || pending.length > 0;
+  const chatSessions = store.chatSessions || [];
 
   return (
-    <div style={{ height: "100%", display: "flex", flexDirection: "column" }}>
-      {/* Header — modern assistant style */}
-      <div style={{ padding: "18px 18px 12px", display: "flex", alignItems: "center", gap: 12, borderBottom: `1px solid ${c.border}` }}>
+    <div className="chat-serif" style={{ height: "100%", display: "flex", flexDirection: "column", fontFamily: uniformFont ? fonts.body : fonts.display }}>
+      {/* Header — modern assistant style matching Classic UI font */}
+      <div style={{ padding: "16px 18px 12px", display: "flex", alignItems: "center", gap: 12, borderBottom: `1px solid ${c.border}` }}>
         <div style={{ position: "relative", width: 38, height: 38, borderRadius: 13, background: `linear-gradient(135deg, ${c.signal}, ${c.ember})`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
           <Bot size={18} color="#fff" />
           <div style={{ position: "absolute", bottom: -2, right: -2, width: 12, height: 12, borderRadius: "50%", background: isOnline ? c.mint : c.gold, border: `2px solid ${c.bg}` }} />
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span className="display" style={{ fontSize: 15.5, fontWeight: 600, color: c.text }}>Study Tutor</span>
+            <span style={{ fontSize: 15.5, fontWeight: 700, color: c.text }}>Study Tutor</span>
             <span style={{ fontSize: 9.5, fontWeight: 700, padding: "2px 7px", borderRadius: 99, background: isOnline ? `${c.mint}1E` : `${c.gold}1E`, color: isOnline ? c.mint : c.gold, display: "inline-flex", alignItems: "center", gap: 3 }}>
               {isOnline ? <Sparkles size={9} /> : <Cpu size={9} />}
               {isOnline ? "Gemini 2.5 Agent" : "Gemma 4 (LiteRT)"}
             </span>
           </div>
-          <div style={{ fontSize: 11, color: c.textFaint, fontWeight: 600 }}>Photos, files, canvases, graphs &amp; interactive checkpoints</div>
+          <div style={{ fontSize: 11, color: c.textFaint, fontWeight: 600 }}>Photos, files, graphs &amp; interactive checkpoints</div>
         </div>
-        <IconBtn
-          icon={RefreshCw}
-          c={c}
-          size={32}
-          onClick={() => { setMessages([{ id: "reset", from: "bot", text: "Fresh start — what would you like to work on?", isOfflineModel: !isOnline }]); setPending([]); }}
-        />
+
+        {/* Chat History Drawer Trigger */}
+        <button
+          onClick={() => setHistoryOpen(true)}
+          className="btn-press"
+          title="Chat History"
+          style={{ width: 34, height: 34, borderRadius: 10, background: c.cardAlt, border: `1px solid ${c.border}`, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: c.textSoft }}
+        >
+          <History size={16} />
+        </button>
+
+        {/* New Chat Trigger */}
+        <button
+          onClick={startNewThread}
+          className="btn-press"
+          title="New Chat"
+          style={{ width: 34, height: 34, borderRadius: 10, background: `${c.ember}1E`, border: `1px solid ${c.ember}44`, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: c.ember }}
+        >
+          <Plus size={16} />
+        </button>
       </div>
+
+      {/* Chat History Modal / Drawer */}
+      {historyOpen && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 999, background: "rgba(0,0,0,0.6)", backdropFilter: "blur(4px)", display: "flex", justifyContent: "flex-end", animation: "scrimIn .2s ease" }}>
+          <div style={{ width: "100%", maxWidth: 320, background: c.card, borderLeft: `1px solid ${c.border}`, height: "100%", display: "flex", flexDirection: "column", padding: 20, animation: "slideInRight .25s ease" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <History size={18} color={c.ember} />
+                <span style={{ fontWeight: 700, fontSize: 16, color: c.text }}>Chat History</span>
+              </div>
+              <button onClick={() => setHistoryOpen(false)} className="btn-press" style={{ border: "none", background: c.chip, borderRadius: "50%", width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: c.textSoft }}>
+                <X size={14} />
+              </button>
+            </div>
+
+            <button
+              onClick={startNewThread}
+              className="btn-press"
+              style={{ width: "100%", padding: 12, borderRadius: 14, border: `1.5px dashed ${c.ember}`, background: `${c.ember}12`, color: c.ember, fontWeight: 700, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, cursor: "pointer", marginBottom: 16 }}
+            >
+              <Plus size={16} /> Start New Chat Session
+            </button>
+
+            <div className="app-scroll" style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
+              {chatSessions.length === 0 ? (
+                <div style={{ textAlign: "center", color: c.textFaint, fontSize: 12, padding: "30px 0" }}>No past chat history yet</div>
+              ) : (
+                chatSessions.map((session) => (
+                  <div
+                    key={session.id}
+                    style={{
+                      display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8,
+                      padding: 12, borderRadius: 14, background: session.id === activeThreadId ? `${c.ember}1E` : c.cardAlt,
+                      border: `1px solid ${session.id === activeThreadId ? c.ember : c.border}`, cursor: "pointer"
+                    }}
+                    onClick={() => loadThread(session)}
+                  >
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13, color: c.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{session.title}</div>
+                      <div style={{ fontSize: 10, color: c.textFaint, fontWeight: 500, marginTop: 2 }}>{session.date} &bull; {session.messages.length} msgs</div>
+                    </div>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); deleteThread(session.id); }}
+                      className="btn-press"
+                      title="Delete Thread"
+                      style={{ border: "none", background: "none", color: c.textFaint, cursor: "pointer", padding: 4 }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Messages */}
       <div ref={scrollRef} className="app-scroll" style={{ flex: 1, overflowY: "auto", padding: "16px 16px 8px" }}>
@@ -4081,6 +4572,7 @@ function ChatScreen({ onOpenSubject, onStartQuiz }: { onOpenSubject: (s: Subject
                         {m.isOfflineModel ? "OFFLINE · Gemma 4" : "ONLINE · Gemini"}
                       </span>
                     )}
+                    {m.text && <TTSButton text={m.text} c={c} />}
                   </div>
 
                   {m.text && (
@@ -4185,28 +4677,52 @@ function ChatScreen({ onOpenSubject, onStartQuiz }: { onOpenSubject: (s: Subject
             {pending.map((att) => <ChatAttachmentThumb key={att.id} att={att} onRemove={() => removePending(att.id)} c={c} />)}
           </div>
         )}
-        <div style={{ display: "flex", gap: 6, alignItems: "flex-end", background: c.card, border: `1.5px solid ${c.border}`, borderRadius: 22, padding: "6px 6px 6px 8px" }}>
-          <IconBtn icon={ImagePlus} c={c} size={34} onClick={() => imageInputRef.current?.click()} />
-          <IconBtn icon={Paperclip} c={c} size={34} onClick={() => fileInputRef.current?.click()} />
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          {/* Circular Multimodal input button */}
+          <button
+            onClick={() => imageInputRef.current?.click()}
+            className="btn-press"
+            title="Attach image or file"
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: "50%",
+              background: c.card,
+              border: `1.5px solid ${c.border}`,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+              cursor: "pointer",
+              color: c.textSoft,
+              boxShadow: "0 2px 8px rgba(0,0,0,0.03)",
+            }}
+          >
+            <ImagePlus size={19} />
+          </button>
           <input ref={imageInputRef} type="file" accept="image/*" multiple style={{ display: "none" }} onChange={(e) => { addFiles(e.target.files, "image"); e.target.value = ""; }} />
           <input ref={fileInputRef} type="file" multiple style={{ display: "none" }} onChange={(e) => { addFiles(e.target.files, "file"); e.target.value = ""; }} />
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={input}
-            onChange={(e) => { setInput(e.target.value); autoGrow(); }}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
-            placeholder={isOnline ? "Ask Gemini Tutor (plot graphs, diagrams, formulas)..." : "Ask Gemma 4 Tutor (offline mode)..."}
-            style={{ flex: 1, resize: "none", border: "none", outline: "none", background: "transparent", color: c.text, fontSize: 13.5, fontWeight: 500, padding: "9px 0", maxHeight: 120, fontFamily: "inherit", lineHeight: 1.4 }}
-          />
-          <button
-            onClick={() => send()}
-            disabled={!canSend}
-            className="btn-press"
-            style={{ width: 38, height: 38, borderRadius: 14, border: "none", cursor: canSend ? "pointer" : "default", background: canSend ? c.ember : c.chip, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginBottom: 2 }}
-          >
-            <Send size={16} color={canSend ? "#fff" : c.textFaint} />
-          </button>
+
+          {/* Pill text input bar */}
+          <div style={{ flex: 1, minWidth: 0, display: "flex", gap: 8, alignItems: "center", background: c.card, border: `1.5px solid ${c.border}`, borderRadius: 99, padding: "4px 6px 4px 16px", boxShadow: "0 2px 8px rgba(0,0,0,0.03)" }}>
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={input}
+              onChange={(e) => { setInput(e.target.value); autoGrow(); }}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+              placeholder={isOnline ? "Ask a question..." : "Ask offline tutor..."}
+              style={{ flex: 1, resize: "none", border: "none", outline: "none", background: "transparent", color: c.text, fontSize: 13.5, fontWeight: 500, padding: "8px 0", maxHeight: 100, fontFamily: "inherit", lineHeight: 1.4 }}
+            />
+            <button
+              onClick={() => send()}
+              disabled={!canSend}
+              className="btn-press"
+              style={{ width: 36, height: 36, borderRadius: "50%", border: "none", cursor: canSend ? "pointer" : "default", background: canSend ? c.ember : c.chip, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, transition: "background .2s ease" }}
+            >
+              <Send size={15} color={canSend ? "#fff" : c.textFaint} />
+            </button>
+          </div>
         </div>
       </div>
     </div>

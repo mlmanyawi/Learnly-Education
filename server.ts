@@ -7,11 +7,11 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: "25mb" }));
 
   // API Route for Gemini Tutor query
   app.post("/api/tutor", async (req, res) => {
-    const { prompt, chatHistory } = req.body || {};
+    const { prompt, chatHistory, attachments } = req.body || {};
     const apiKey = process.env.GEMINI_API_KEY;
 
     if (!apiKey) {
@@ -31,25 +31,52 @@ async function startServer() {
         },
       });
 
-      const systemInstruction = `You are LearnlyAI, an agentic O-Level STEM AI Tutor.
+      const systemInstruction = `You are LearnlyAI, a friendly, encouraging, and clear O-Level STEM AI Tutor for high-school students (ZIMSEC / Cambridge O-Level).
 You teach Mathematics, Physics, Chemistry, and Biology.
-Always provide clear, encouraging explanations tailored to high-school O-Level students (ZIMSEC / Cambridge O-Level).
 
-You can generate interactive app components inside your response using JSON markup:
-1. Interactive Graphs: [GRAPH: {"caption": "Title", "fnStr": "Math.sin(x)", "domain": [-5, 5], "color": "ember"}]
-2. Interactive Diagrams: [DIAGRAM: {"caption": "Title", "nodes": [{"x": 30, "y": 40, "label": "Node 1"}], "edges": [[0, 1]]}]
-3. LaTeX/Mathematical Formulas: [FORMULA: {"expression": "a^2 + b^2 = c^2", "caption": "Pythagorean Theorem"}]
+Style Guidelines:
+- Keep explanations compact, quick, short yet detailed, accurate, encouraging, and tutor-like.
+- DO NOT format answers as raw multi-column markdown table grids (e.g. avoid '| Column 1 | Column 2 |'). Instead, use clean bullet points, bold key terms, or structured lists.
+- Write math formulas cleanly inline (e.g., log_b(A) - log_b(B) = log_b(A/B)) or use the bracketed [FORMULA: ...] tag for prominent equations.
+
+Interactive UI Tags (embed directly in text when relevant):
+1. Graphs: [GRAPH: {"caption": "Title", "fnStr": "Math.sin(x)", "domain": [-5, 5], "color": "ember"}]
+2. Node Diagrams: [DIAGRAM: {"caption": "Title", "nodes": [{"x": 30, "y": 40, "label": "Node 1"}], "edges": [[0, 1]]}]
+3. Formulas: [FORMULA: {"expression": "a^2 + b^2 = c^2", "caption": "Pythagorean Theorem"}]
 4. Checkpoint Quiz: [QUIZ: {"type": "choice", "q": "Question?", "options": ["A", "B", "C", "D"], "answer": 0}]
-5. App Navigation Action: [ACTION: {"type": "navigate", "subject": "math"}]
+5. App Navigation: [ACTION: {"type": "navigate", "subject": "math"}]`;
 
-Keep markdown clear with bold terms, bullet points, and clean math notation.`;
+      const userParts: any[] = [];
+      if (prompt && prompt.trim()) {
+        userParts.push({ text: prompt });
+      }
+
+      if (attachments && Array.isArray(attachments)) {
+        for (const att of attachments) {
+          if (att.dataUrl && att.dataUrl.includes(";base64,")) {
+            const [header, base64Data] = att.dataUrl.split(";base64,");
+            const mimeMatch = header.match(/data:(.*?);/);
+            const mimeType = att.mimeType || (mimeMatch ? mimeMatch[1] : "image/jpeg");
+            userParts.push({
+              inlineData: {
+                mimeType,
+                data: base64Data,
+              },
+            });
+          }
+        }
+      }
+
+      if (userParts.length === 0) {
+        userParts.push({ text: "Please analyze the attached item or question." });
+      }
 
       const formattedContents = [
         ...(chatHistory || []).map((h: { role: "user" | "model"; text: string }) => ({
           role: h.role === "user" ? ("user" as const) : ("model" as const),
           parts: [{ text: h.text }],
         })),
-        { role: "user" as const, parts: [{ text: prompt || "Hello" }] },
+        { role: "user" as const, parts: userParts },
       ];
 
       const response = await ai.models.generateContent({

@@ -78,6 +78,10 @@ class SoundEngine {
     } catch (e) {}
   }
 
+  public playTap() {
+    this.playTab();
+  }
+
   /** Success major chord chime for correct answers and lesson completion */
   public playSuccess() {
     if (!this.enabled) return;

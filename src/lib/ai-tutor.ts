@@ -261,17 +261,27 @@ function parseAgenticTags(rawText: string): AgenticAiResponse {
   };
 }
 
+export interface ChatAttachmentPayload {
+  id: string;
+  kind: "image" | "file";
+  name: string;
+  dataUrl: string;
+  mimeType?: string;
+}
+
 /** Main entry point for AI Tutor queries */
 export async function sendTutorQuery({
   prompt,
   subject,
   isOnline,
   chatHistory = [],
+  attachments = [],
 }: {
   prompt: string;
   subject?: SubjectId;
   isOnline: boolean;
   chatHistory?: { role: "user" | "model"; text: string }[];
+  attachments?: ChatAttachmentPayload[];
 }): Promise<AgenticAiResponse> {
   if (!isOnline) {
     return runOfflineGemmaEngine(prompt, subject);
@@ -281,7 +291,7 @@ export async function sendTutorQuery({
     const res = await fetch("/api/tutor", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, subject, chatHistory }),
+      body: JSON.stringify({ prompt, subject, chatHistory, attachments }),
     });
 
     if (!res.ok) {
